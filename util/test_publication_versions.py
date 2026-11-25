@@ -35,6 +35,22 @@ def main() -> None:
         "Oracle 11g, MySQL 5.6, Postgres 9.6 and 9.3, SQLite.",
         ["Oracle Database", "MySQL", "PostgreSQL", "SQLite"],
     ) == ["Oracle 11g", "PostgreSQL 9.6", "PostgreSQL 9.3", "MySQL 5.6"]
+    assert infer_versions(
+        "PostgreSQL performed 7,372,800 shared reads of 8 KiB pages.",
+        ["PostgreSQL"],
+    ) == []
+    assert infer_versions(
+        "PostgreSQL counters from November 9 cover a 9-TiB dataset.",
+        ["PostgreSQL"],
+    ) == []
+    assert infer_versions(
+        "PostgreSQL 17 reads 8 KiB pages in 9.2 ms.",
+        ["PostgreSQL"],
+    ) == ["PostgreSQL 17"]
+    assert infer_versions("PostgreSQL 8.4,9.3", ["PostgreSQL"]) == [
+        "PostgreSQL 8.4",
+        "PostgreSQL 9.3",
+    ]
     for signal in (
         "Azure Database for PostgreSQL Flexible Server",
         "Azure PostgreSQL",

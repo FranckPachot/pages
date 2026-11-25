@@ -44,6 +44,10 @@ also checks the full article for an explicit Azure Database for PostgreSQL menti
 Azure Blob references alone do not add that database badge, and this fallback does
 not relabel HorizonDB articles based on later comparisons.
 
+PostgreSQL version inference excludes comma-separated counters, storage and timing
+units, and calendar dates near a product mention; those numbers are measurements,
+not server versions.
+
 Regenerate its browser catalog after refreshing the archive:
 
 ```shell

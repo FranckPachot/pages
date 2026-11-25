@@ -292,10 +292,27 @@ def infer_versions(signal: str, databases: list[str]) -> list[str]:
             next_database = database_boundary.search(nearby)
             if next_database:
                 nearby = nearby[: next_database.start()]
-            for match in re.findall(r"\b(\d{1,2}(?:\.\d+){0,2})\b", nearby):
-                major = int(match.split(".", 1)[0])
+            for match in re.finditer(r"\b(\d{1,2}(?:\.\d+){0,2})\b", nearby):
+                before = nearby[: match.start()]
+                after = nearby[match.end() :]
+                if re.search(r"\d\.$", before) or re.match(r"(?:,\d{3}\b|\.\d)", after):
+                    continue
+                if re.match(
+                    r"\s*-?\s*(?:(?:[KMGT]i?B|bytes?|pages?|rows?|ms|milliseconds?|seconds?|minutes?|hours?)\b|%)",
+                    after,
+                    re.I,
+                ):
+                    continue
+                if re.search(
+                    r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+$",
+                    before,
+                    re.I,
+                ):
+                    continue
+                value = match.group(1)
+                major = int(value.split(".", 1)[0])
                 if 6 <= major <= 19:
-                    versions.append(f"PostgreSQL {match}")
+                    versions.append(f"PostgreSQL {value}")
 
     version_patterns = {
         "YugabyteDB": r"\b(?:YugabyteDB|YB)\s+(?:version\s+|v)?(\d+\.\d+(?:\.\d+)?)\b",
