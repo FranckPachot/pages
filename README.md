@@ -100,6 +100,8 @@ The GitHub Actions `Manual publication refresh` workflow is disabled and has no 
 
 ## Build the agent knowledge base
 
+Recent minibooks include [PostgreSQL Bottleneck Forensics](minibook/postgresql-bottleneck-forensics/), [PostgreSQL to OneLake Pipelines](minibook/postgresql-onelake-pipelines/), [Binding and Prepared Calls](minibook/parameter-binding-and-prepared-calls/), and [JSONB and TOAST Storage](minibook/jsonb-and-toast-storage/). Each adds version-bounded source evidence and a field manual; SQL examples require the stated disposable database, client, extension, and access prerequisites.
+
 `db-skills.md` combines the curated database field manuals with an exhaustive, deduplicated registry of archived publications. The workspace skill at `.github/skills/database-experience/SKILL.md` tells agents when and how to consult it.
 
 Regenerate it after refreshing publications or changing a minibook:

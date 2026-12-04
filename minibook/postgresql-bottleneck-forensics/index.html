@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en" style="--accent:#aa5134">
+<head>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-LFQ153SCQM"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-LFQ153SCQM');
+</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Follow a measured bottleneck across storage, commit acknowledgement, Linux writeback, and shared buffers without changing the meaning of a successful transaction.">
+  <meta name="author" content="Franck Pachot">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://franckpachot.github.io/pages/minibook/postgresql-bottleneck-forensics/">
+  <link rel="icon" type="image/png" href="../../favicon.png">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="PostgreSQL Bottleneck Forensics: From read I/O to WAL and shared-page contention">
+  <meta property="og:description" content="Follow a measured bottleneck across storage, commit acknowledgement, Linux writeback, and shared buffers without changing the meaning of a successful transaction.">
+  <meta property="og:url" content="https://franckpachot.github.io/pages/minibook/postgresql-bottleneck-forensics/">
+  <meta property="og:image" content="https://franckpachot.github.io/pages/franck-pachot-linkedin.jpg">
+  <title>PostgreSQL Bottleneck Forensics: From read I/O to WAL and shared-page contention | Franck Pachot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Newsreader:opsz,wght@6..72,500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../book.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"PostgreSQL Bottleneck Forensics: From read I/O to WAL and shared-page contention","description":"Follow a measured bottleneck across storage, commit acknowledgement, Linux writeback, and shared buffers without changing the meaning of a successful transaction.","author":{"@type":"Person","name":"Franck Pachot","url":"https://franckpachot.github.io/pages/"},"url":"https://franckpachot.github.io/pages/minibook/postgresql-bottleneck-forensics/"}</script>
+</head>
+<body>
+  <header class="book-bar">
+    <a class="book-bar__author" href="../../"><img src="../../franck-pachot-linkedin.jpg" alt="" width="42" height="42"><span><strong>Franck Pachot</strong><small>Database Developer Advocate</small></span></a>
+    <span class="book-bar__label">Minibook 41 · Database field guides</span>
+    <a class="book-bar__back" href="../">All minibooks</a>
+  </header>
+  <div class="reading-progress" aria-hidden="true"><span id="reading-progress"></span></div>
+  <div class="book-layout">
+    <aside class="contents" aria-label="Table of contents"><p class="contents__title">Contents</p><ol>
+        <li><a href="#chapter-1">Preserve the contract before measuring</a></li>
+        <li><a href="#chapter-2">A working set is not a database-size label</a></li>
+        <li><a href="#chapter-3">Read waits at the layer they measure</a></li>
+        <li><a href="#chapter-4">WALWrite can hide one delayed flush</a></li>
+        <li><a href="#chapter-5">Fast admitted requests can coexist with slow fdatasync</a></li>
+        <li><a href="#chapter-6">Identify the page before changing the buffer pool</a></li>
+        <li><a href="#chapter-7">Compare complete paths, not just faster disks</a></li>
+        <li><a href="#field-manual">Field manual</a></li>
+        <li><a href="#sources">Sources</a></li>
+      </ol><div class="contents__status"><span></span> Living minibook</div></aside>
+    <main class="book">
+      <header class="hero">
+        <p class="eyebrow">Database field guide · 41</p>
+        <h1>PostgreSQL Bottleneck Forensics</h1>
+        <p class="hero__subtitle">From read I/O to WAL and shared-page contention</p>
+        <p class="hero__lede">Follow a measured bottleneck across storage, commit acknowledgement, Linux writeback, and shared buffers without changing the meaning of a successful transaction.</p>
+        <div class="hero__meta"><span>Franck Pachot</span><span>8 chapters</span><span>PostgreSQL · waits · WAL · Linux · BufferContent</span></div>
+      </header>
+    <section class="premise"><p>Build the mental model before choosing the mechanism.</p><span>This minibook was AI-generated from Franck Pachot's archived blog posts. Links to the original articles are included for source context and verification.</span></section>
+      <section class="chapter" id="chapter-1">
+        <p class="chapter__number">01</p>
+        <h2>Preserve the contract before measuring</h2>
+        <p class="chapter__intro">A throughput number describes a workload and a guarantee together. The archived nine-terabyte investigation used 512 workers, a fixed measurement window, and explicitly different commit modes. Removing a durability wait was a bounded diagnostic, not an equivalent production configuration. Start by stating which failures an acknowledged transaction must survive; retain that statement beside every result.</p>
+        <ul class="principles"><li>Record database, client, kernel, extension, and storage versions.</li><li>Capture effective worker settings, not only the administrator session.</li><li>Separate local durability, standby flush, replay, and failover readiness.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-2">
+        <p class="chapter__number">02</p>
+        <h2>A working set is not a database-size label</h2>
+        <p class="chapter__intro">A database larger than RAM does not prove that its active access pattern misses every cache. Uniform warehouse selection, observed physical reads, and guest I/O counters supported the read-heavy baseline in the published experiment. Cache state, dirty pages, vacuum activity, and checkpoint phase evolved across later runs, so the sequence explains mechanisms rather than establishing a universal capacity ratio.</p>
+        <ul class="principles"><li>Keep dataset, key distribution, concurrency, and transaction mix constant.</li><li>Distinguish a shared-buffer miss from a physical device read.</li><li>Use a small disposable fixture to test mechanics before a capacity test.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-3">
+        <p class="chapter__number">03</p>
+        <h2>Read waits at the layer they measure</h2>
+        <p class="chapter__intro">DataFileRead identifies a PostgreSQL relation-read path; WALWrite identifies a lightweight-lock queue. Neither is a complete device-latency measurement. HorizonDB&#x27;s SSDCACHE plan counters add another boundary: a shared read can be served by compute-local SSD rather than lower storage. Count observations using a defined denominator and do not turn active-session sample shares into transaction-latency percentages.</p>
+        <ul class="principles"><li>Correlate plans, sampled sessions, interval counters, and guest metrics.</li><li>Label buffer hits, SSD-cache hits, and device reads separately.</li><li>Retain observer inclusion, sample interval, and measurement timestamps.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-4">
+        <p class="chapter__number">04</p>
+        <h2>WALWrite can hide one delayed flush</h2>
+        <p class="chapter__intro">One backend can hold the WAL write lock while writing or synchronizing WAL, leaving many other backends queued behind it. Group commit means one synchronization can make several commits durable. In the archived Ultra Disk runs, removing required standby acknowledgements removed SyncRep observations but left WALWrite dominant; it did not identify synchronous replication as the remaining constraint.</p>
+        <ul class="principles"><li>Measure WAL generation, write calls, and sync calls independently.</li><li>Compare counter deltas only within one statistics-reset epoch.</li><li>A mean WAL sync duration is not a mean transaction commit duration.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-5">
+        <p class="chapter__number">05</p>
+        <h2>Fast admitted requests can coexist with slow fdatasync</h2>
+        <p class="chapter__intro">The Linux trace in the source investigation located most captured sleep/rescheduling inside writeback-throttling admission before block dispatch. Device completion statistics did not include that earlier wait. The result is specific to the captured kernel, filesystem, workload, and tracing windows; it does not justify disabling WBT or assuming every WALWrite incident has the same cause.</p>
+        <ul class="principles"><li>Trace the caller through submission, admission, completion, and rescheduling.</li><li>Account for probe overhead and selected-process coverage.</li><li>Test proposed tuning separately while retaining read latency and durability.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-6">
+        <p class="chapter__number">06</p>
+        <h2>Identify the page before changing the buffer pool</h2>
+        <p class="chapter__intro">BufferContent protects a cached page&#x27;s contents, not a business row or a whole table. The published page attribution came from a separate durable-HA pilot, not the asynchronous-commit throughput run. A complete tag includes tablespace, database, filenode, fork, and block. Identifying a visibility-map page explains how updates to different heap pages can share one metadata-lock domain.</p>
+        <ul class="principles"><li>Do not infer a lock holder from pg_locks for a content LWLock.</li><li>Do not substitute a later pg_buffercache slot for an event-time page tag.</li><li>Preserve relation rewrites and catalog lookup time when resolving filenodes.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-7">
+        <p class="chapter__number">07</p>
+        <h2>Compare complete paths, not just faster disks</h2>
+        <p class="chapter__intro">The source series moved from read capacity to local flush admission and then shared-page coordination. Each intervention changed what could be observed next; it did not remove the need for durable commits. Comparing native PostgreSQL with disaggregated storage also requires cache sizes, acknowledgement policy, worker settings, and physical persistence responsibilities. Architecture can move work without removing foreground synchronization.</p>
+        <ul class="principles"><li>Keep a result table that states every changed guarantee.</li><li>Normalize WAL and physical work by the same completed business operation.</li><li>Reject conclusions that depend only on a product name or headline multiplier.</li></ul>
+      </section>
+            <section class="chapter field-manual" id="field-manual">
+                <p class="chapter__number">08</p><h2>Field manual</h2>
+                <p class="chapter__intro">Concrete mechanics, diagnostic evidence, and executable patterns to carry into a real system.</p>
+        <article class="technical-section">
+                    <span>01</span>
+                    <div><h3>Record the effective workload contract</h3><p>Use a PostgreSQL 17 worker connection through the actual driver before ramp-up. An administrator connection&#x27;s settings do not prove the workers inherited PGOPTIONS. Save the settings, topology, schema/seed, completed-operation invariant, and the one hypothesis this run can disprove.</p><pre><code>SELECT version(), pg_backend_pid(), current_database();
+SELECT name, setting, unit, source
+FROM pg_settings
+WHERE name IN (&#x27;synchronous_commit&#x27;, &#x27;synchronous_standby_names&#x27;,
+  &#x27;fsync&#x27;, &#x27;full_page_writes&#x27;, &#x27;shared_buffers&#x27;,
+  &#x27;track_io_timing&#x27;, &#x27;track_wal_io_timing&#x27;)
+ORDER BY name;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>02</span>
+                    <div><h3>Sample active backends with an explicit denominator</h3><p>Run in an observer session; stop the psql watch with Ctrl+C. This excludes the observer, unlike some source captures. Sample counts describe active-backend observations, not accumulated wait duration; keep the observation window aligned with the workload.</p><pre><code>SET application_name = &#x27;franckpachot_forensics_observer&#x27;;
+SELECT clock_timestamp() AS observed_at,
+       wait_event_type, wait_event, count(*) AS active_backends
+FROM pg_stat_activity
+WHERE backend_type = &#x27;client backend&#x27; AND state = &#x27;active&#x27;
+  AND pid &lt;&gt; pg_backend_pid()
+GROUP BY wait_event_type, wait_event
+ORDER BY active_backends DESC;
+\watch 1</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>03</span>
+                    <div><h3>Measure a reset-aware WAL interval</h3><p>These PostgreSQL 17 counters require WAL I/O timing for meaningful timing deltas. Reject a reset or negative delta rather than interpreting it as improvement. With no syncs, mean_sync_ms is undefined. The sleep is an observation interval, not a workload; run the workload separately.</p><pre><code>CREATE TEMP TABLE lab_wal_start AS
+SELECT clock_timestamp() AS observed_at, wal_bytes,
+       wal_sync, wal_sync_time, stats_reset FROM pg_stat_wal;
+SELECT pg_sleep(10);
+SELECT s.stats_reset IS NOT DISTINCT FROM b.stats_reset AS same_epoch,
+       s.wal_bytes - b.wal_bytes AS wal_bytes,
+       s.wal_sync - b.wal_sync AS syncs,
+       (s.wal_sync_time - b.wal_sync_time)
+         / NULLIF(s.wal_sync - b.wal_sync, 0) AS mean_sync_ms
+FROM pg_stat_wal s CROSS JOIN lab_wal_start b;
+DROP TABLE lab_wal_start;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>04</span>
+                    <div><h3>Separate guest completion from caller delay</h3><p>On the Linux database guest, record the actual data/WAL device and process IDs before using these templates. Do not change WBT policy. If PostgreSQL sync duration is much larger than admitted device completion time, capture a bounded caller trace as in the source publication; iostat alone cannot locate pre-dispatch delay.</p><pre><code>iostat -x 1 10
+pidstat -d -p &lt;POSTGRES_PID&gt; 1 10
+cat /sys/block/&lt;DEVICE&gt;/queue/wbt_lat_usec
+# Retain kernel, filesystem, timestamps, trace coverage and probe overhead.
+# Hypothesis: the caller waits before device dispatch.
+# Falsifier: the captured delay is instead after dispatch or outside sync.</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>05</span>
+                    <div><h3>Resolve an event-time page identity</h3><p>Only use these psql variables after capturing the full tag on the correct database and tablespace. Keep fork and block in the evidence even though catalog lookup resolves only the relation. A live cache listing is not a substitute for the tag at the lock event.</p><pre><code>\set tablespace_oid 1663
+\set filenode_oid 57491
+SELECT current_database(),
+       pg_filenode_relation(:tablespace_oid::oid, :filenode_oid::oid)
+         AS captured_relation;
+-- Source example tag: tablespace 1663, database 57465,
+-- filenode 57491, VM fork 2, block 10215.
+-- Replace all coordinates with the captured target-system values.</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>06</span>
+                    <div><h3>Use a two-session negative control</h3><p>On a disposable database, use lab_account from the shared database-lab fixture. Pause Session A after its UPDATE, run Session B until it waits, observe the blocker from A, then commit A and B in that order. This demonstrates a transaction lock: it must not be used to claim pg_blocking_pids identifies a BufferContent holder.</p><pre><code>-- Session A
+BEGIN;
+UPDATE lab_account SET balance = balance + 10 WHERE account_id = 42;
+-- Pause A here. In Session B:
+BEGIN;
+UPDATE lab_account SET balance = balance - 5 WHERE account_id = 42;
+-- While B waits, run in A:
+SELECT pid, wait_event_type, wait_event, pg_blocking_pids(pid)
+FROM pg_stat_activity WHERE datname = current_database();
+-- Then COMMIT in A; after B&#x27;s UPDATE returns, COMMIT in B.
+-- Restore the disposable shared fixture before another treatment.</code></pre></div>
+                </article>
+            </section>
+      <section class="chapter resources" id="sources">
+                <p class="chapter__number">09</p><h2>Source articles</h2>
+                <p class="chapter__intro">Optional deep dives with the complete experiments and product-version context behind this guide.</p>
+        <div class="source-grid">        <a href="https://dev.to/franckpachot/a-9-tib-oltp-benchmark-on-postgresql-4jh0"><strong>A 9-TiB OLTP Benchmark on PostgreSQL (IO:DataFileRead)</strong><span>dev.to · 2026-11-17</span></a>
+        <a href="https://dev.to/franckpachot/faster-ssds-for-postgresql-from-read-io-to-wal-waits-3c07"><strong>Faster SSDs for PostgreSQL: From Read I/O to WAL Waits (IPC:SyncRep)</strong><span>dev.to · 2026-11-17</span></a>
+        <a href="https://dev.to/franckpachot/fast-disks-slow-wal-sync-finding-linux-writeback-throttling-ih2"><strong>Fast Disks, Slow WAL Sync: Finding Linux Writeback Throttling (LWLock:WALWrite)</strong><span>dev.to · 2026-11-17</span></a>
+        <a href="https://dev.to/franckpachot/beyond-disk-and-wal-what-limits-postgresql-scaling-2ij0"><strong>Beyond Disk and WAL: What Limits PostgreSQL Scaling? (LWLock:BufferContent)</strong><span>dev.to · 2026-11-17</span></a>
+        <a href="https://dev.to/franckpachot/less-wal-more-transactions-postgresql-and-horizondb-in-vs-code-3blc"><strong>Less WAL, More Transactions: PostgreSQL and HorizonDB in VS Code</strong><span>dev.to · 2026-11-24</span></a>
+        <a href="https://dev.to/franckpachot/explain-analyze-shows-the-horizondb-ssd-cache-hitsmisses-1mh4"><strong>EXPLAIN ANALYZE shows the HorizonDB SSD cache hits/misses</strong><span>dev.to · 2026-11-22</span></a>
+        <a href="https://dev.to/franckpachot/postgresql-torn-page-detection-and-protection-n09"><strong>PostgreSQL torn-page detection and protection</strong><span>dev.to · 2026-11-29</span></a></div>
+      </section>
+      <footer class="book-footer"><div><strong>Franck Pachot</strong><span>🇨🇭 Database Developer Advocate</span></div><p>Product behavior changes across versions. Verify every physical claim on the system you operate.</p><a href="../">Continue through the minibook collection →</a></footer>
+    </main>
+  </div>
+  <script src="../book.js"></script>
+</body>
+</html>

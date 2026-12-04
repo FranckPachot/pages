@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en" style="--accent:#267a86">
+<head>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-LFQ153SCQM"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-LFQ153SCQM');
+</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Build an explicit data path from PostgreSQL through pg_duckdb to Azure Blob or OneLake, separating file access from table transactions and recoverable archiving from one successful COPY.">
+  <meta name="author" content="Franck Pachot">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://franckpachot.github.io/pages/minibook/postgresql-onelake-pipelines/">
+  <link rel="icon" type="image/png" href="../../favicon.png">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="PostgreSQL to OneLake Pipelines: File access, typed data, and recoverable exports">
+  <meta property="og:description" content="Build an explicit data path from PostgreSQL through pg_duckdb to Azure Blob or OneLake, separating file access from table transactions and recoverable archiving from one successful COPY.">
+  <meta property="og:url" content="https://franckpachot.github.io/pages/minibook/postgresql-onelake-pipelines/">
+  <meta property="og:image" content="https://franckpachot.github.io/pages/franck-pachot-linkedin.jpg">
+  <title>PostgreSQL to OneLake Pipelines: File access, typed data, and recoverable exports | Franck Pachot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Newsreader:opsz,wght@6..72,500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../book.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"PostgreSQL to OneLake Pipelines: File access, typed data, and recoverable exports","description":"Build an explicit data path from PostgreSQL through pg_duckdb to Azure Blob or OneLake, separating file access from table transactions and recoverable archiving from one successful COPY.","author":{"@type":"Person","name":"Franck Pachot","url":"https://franckpachot.github.io/pages/"},"url":"https://franckpachot.github.io/pages/minibook/postgresql-onelake-pipelines/"}</script>
+</head>
+<body>
+  <header class="book-bar">
+    <a class="book-bar__author" href="../../"><img src="../../franck-pachot-linkedin.jpg" alt="" width="42" height="42"><span><strong>Franck Pachot</strong><small>Database Developer Advocate</small></span></a>
+    <span class="book-bar__label">Minibook 42 · Database field guides</span>
+    <a class="book-bar__back" href="../">All minibooks</a>
+  </header>
+  <div class="reading-progress" aria-hidden="true"><span id="reading-progress"></span></div>
+  <div class="book-layout">
+    <aside class="contents" aria-label="Table of contents"><p class="contents__title">Contents</p><ol>
+        <li><a href="#chapter-1">Choose files or a SQL endpoint deliberately</a></li>
+        <li><a href="#chapter-2">A URI selects a client filesystem</a></li>
+        <li><a href="#chapter-3">Credentials have an audience and a lifetime</a></li>
+        <li><a href="#chapter-4">Types decide whether the intended executor can run</a></li>
+        <li><a href="#chapter-5">Pruning is physical work avoided</a></li>
+        <li><a href="#chapter-6">An export is an external side effect</a></li>
+        <li><a href="#chapter-7">Checkpoint progress without claiming distributed atomicity</a></li>
+        <li><a href="#field-manual">Field manual</a></li>
+        <li><a href="#sources">Sources</a></li>
+      </ol><div class="contents__status"><span></span> Living minibook</div></aside>
+    <main class="book">
+      <header class="hero">
+        <p class="eyebrow">Database field guide · 42</p>
+        <h1>PostgreSQL to OneLake Pipelines</h1>
+        <p class="hero__subtitle">File access, typed data, and recoverable exports</p>
+        <p class="hero__lede">Build an explicit data path from PostgreSQL through pg_duckdb to Azure Blob or OneLake, separating file access from table transactions and recoverable archiving from one successful COPY.</p>
+        <div class="hero__meta"><span>Franck Pachot</span><span>8 chapters</span><span>PostgreSQL · pg_duckdb · OneLake · Parquet · recovery</span></div>
+      </header>
+    <section class="premise"><p>Build the mental model before choosing the mechanism.</p><span>This minibook was AI-generated from Franck Pachot's archived blog posts. Links to the original articles are included for source context and verification.</span></section>
+      <section class="chapter" id="chapter-1">
+        <p class="chapter__number">01</p>
+        <h2>Choose files or a SQL endpoint deliberately</h2>
+        <p class="chapter__intro">The OneLake publication reads and writes files through DuckDB&#x27;s Azure filesystem from Azure Database for PostgreSQL. Fabric HorizonDB&#x27;s pg_fabric_fdw instead queries eligible tables through a Fabric SQL endpoint and exposes read-only foreign tables. A file under Files is not automatically a registered lakehouse table. These are different access and transaction boundaries, even when both accept PostgreSQL queries.</p>
+        <ul class="principles"><li>Draw PostgreSQL, DuckDB, object storage, and remote SQL as separate components.</li><li>Record PostgreSQL 18.6 and pg_duckdb 1.1.0 as the source test, not a minimum-version promise.</li><li>Do not equate Zero-ETL file access with no computation, transfer, or operational work.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-2">
+        <p class="chapter__number">02</p>
+        <h2>A URI selects a client filesystem</h2>
+        <p class="chapter__intro">The tested managed server allowed az:// paths while rejecting HTTPS and abfss:// reads inside DuckDB. OneLake also exposes a documented Blob-compatible endpoint, so a fully qualified az:// filename can select that supported filesystem without changing the service allow-list. Keep workspace and item identity intact; changing a scheme while retaining an incompatible endpoint is not sufficient.</p>
+        <ul class="principles"><li>Use the Blob hostname with the Azure Blob filesystem.</li><li>With GUID addressing, use both workspace and item GUIDs without a .lakehouse suffix.</li><li>Treat allow-lists as deployment policy, not authentication or authorization.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-3">
+        <p class="chapter__number">03</p>
+        <h2>Credentials have an audience and a lifetime</h2>
+        <p class="chapter__intro">A PostgreSQL login token and a OneLake Storage-audience token authorize different services. The archived test used PostgreSQL-backed DuckDB secret metadata so a new backend could reconstruct the storage credential. A persistent mapping did not make its bearer token permanent or refresh it automatically. Secret scope chooses matching filenames; the storage service still decides whether the identity may read or write them.</p>
+        <ul class="principles"><li>Provision credentials through an approved secret path, never a published SQL literal.</li><li>Check database logs, parameter logging, catalog visibility, and client history.</li><li>Verify permissions and token refresh from a new connection before scheduling work.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-4">
+        <p class="chapter__number">04</p>
+        <h2>Types decide whether the intended executor can run</h2>
+        <p class="chapter__intro">A PostgreSQL entry point does not make every PostgreSQL datatype or operator executable by DuckDB. The numeric-column investigation showed a warning and PostgreSQL fallback despite force_execution. Explicit decimal precision can preserve a needed value domain where supported; converting to floating point changes exactness. Validate boundary values and the actual plan rather than accepting a successful aggregate as proof of the intended executor.</p>
+        <ul class="principles"><li>Retain extension and embedded DuckDB versions.</li><li>Use explicit schemas for CSV, JSON, timestamps, and monetary values.</li><li>Compare result equality before interpreting an elapsed-time difference.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-5">
+        <p class="chapter__number">05</p>
+        <h2>Pruning is physical work avoided</h2>
+        <p class="chapter__intro">Partition folders, file metadata, row groups, and physical ordering influence how much object data a predicate reads. Hive-style partition discovery and union_by_name solve specific layout and schema-evolution problems; they do not prove that a tenant predicate pruned files. Inspect the executed DuckDB plan and pin the input objects so repeat runs do not silently query a different dataset.</p>
+        <ul class="principles"><li>Distinguish folder pruning from row-group pruning and row filtering.</li><li>Treat count(*) from Parquet metadata as an insufficient decode test.</li><li>Capture file identity, schema, rows, requests, bytes, and source consistency point.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-6">
+        <p class="chapter__number">06</p>
+        <h2>An export is an external side effect</h2>
+        <p class="chapter__intro">DuckDB COPY writes whole files through its own storage controls. It is not PostgreSQL server-file COPY, an in-place Parquet update, a Delta transaction, or an Iceberg commit. A PostgreSQL rollback does not generally undo an object-store write. Use a unique run location, preserve the source, read the output back, and publish its identity only after validation; do not overwrite a managed table&#x27;s data files behind its transaction log.</p>
+        <ul class="principles"><li>Keep output under a dedicated Files prefix with write permission.</li><li>Compare duplicate multiplicities and values, not just row counts.</li><li>Make retry behavior explicit for existing, partial, or orphaned outputs.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-7">
+        <p class="chapter__number">07</p>
+        <h2>Checkpoint progress without claiming distributed atomicity</h2>
+        <p class="chapter__intro">pg_durable can preserve step progress, but checkpointing a workflow does not place PostgreSQL deletion and an object-store write in one transaction. A safe archive needs a frozen batch identity, verified output, an explicit publication step, and a deletion rule that cannot remove rows changed since export. Pseudonymous facts can still be personal data when they remain linkable; removing a customer lookup alone is not proof of regulatory erasure.</p>
+        <ul class="principles"><li>Reconcile interrupted runs by batch ID and immutable output identity.</li><li>Define locks, version checks, or append-only rules for concurrently changing rows.</li><li>Include backups, retention, access control, and remaining linkage in erasure reviews.</li></ul>
+      </section>
+            <section class="chapter field-manual" id="field-manual">
+                <p class="chapter__number">08</p><h2>Field manual</h2>
+                <p class="chapter__intro">Concrete mechanics, diagnostic evidence, and executable patterns to carry into a real system.</p>
+        <article class="technical-section">
+                    <span>01</span>
+                    <div><h3>Inventory the server before configuring storage</h3><p>This read-only inventory corresponds to the PostgreSQL 18.6 / pg_duckdb 1.1.0 source environment. The workload and permissions must be tested on the actual service version. Missing settings or extensions are prerequisites to resolve, not reasons to substitute an unrestricted filesystem.</p><pre><code>SELECT version();
+SELECT extname, extversion FROM pg_extension
+WHERE extname IN (&#x27;pg_duckdb&#x27;, &#x27;pg_durable&#x27;, &#x27;pg_fabric_fdw&#x27;);
+SELECT name, setting, pending_restart FROM pg_settings
+WHERE name IN (&#x27;shared_preload_libraries&#x27;, &#x27;duckdb.allowed_directories&#x27;,
+               &#x27;duckdb.enable_external_access&#x27;);</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>02</span>
+                    <div><h3>Define a non-secret credential scope</h3><p>An authorized administrator can use this template after replacing both GUID placeholders with a permitted test lakehouse. Provision the corresponding current-user mapping through approved secret handling, not a pasted bearer token. A Storage-audience token must have the needed permissions and be refreshed separately from database authentication; binding alone does not prevent parameter logging.</p><pre><code>CREATE SERVER franckpachot_onelake_lab TYPE &#x27;azure&#x27;
+FOREIGN DATA WRAPPER duckdb
+OPTIONS (
+  PROVIDER &#x27;access_token&#x27;,
+  ACCOUNT_NAME &#x27;onelake&#x27;,
+  SCOPE &#x27;az://onelake.blob.fabric.microsoft.com/&lt;WORKSPACE_GUID&gt;/&lt;ITEM_GUID&gt;/Files/franckpachot_lab/&#x27;
+);
+-- Securely provision the user mapping, then test from a new connection.
+-- A PostgreSQL rollback does not revoke a token or undo an object write.</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>03</span>
+                    <div><h3>Verify actual file decoding and execution</h3><p>Use an authorized Parquet test file under the scoped prefix. The second aggregate consumes row values, unlike a footer-only count. It measures serialized character volume, not a cryptographic integrity hash. This native DuckDB query follows the demonstrated source path; inspect the executed plan and representative results before comparing performance.</p><pre><code>EXPLAIN (ANALYZE, BUFFERS)
+SELECT * FROM duckdb.query($duckdb$
+SELECT count(*) AS rows_decoded,
+       sum(length(to_json(r))) AS json_characters
+FROM read_parquet(
+  &#x27;az://onelake.blob.fabric.microsoft.com/&lt;WORKSPACE_GUID&gt;/&lt;ITEM_GUID&gt;/Files/franckpachot_lab/input.parquet&#x27;
+) AS r
+$duckdb$);</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>04</span>
+                    <div><h3>Export a small typed shared-shape fixture</h3><p>Create these lab objects only in a disposable database. Use a fresh RUN_ID and an existing authorized output prefix; never reuse an output path or write into a managed table&#x27;s data directory. This uses DuckDB&#x27;s COPY through raw_query, not PostgreSQL server-file COPY.</p><pre><code>CREATE SCHEMA franckpachot_lake_lab;
+CREATE TABLE franckpachot_lake_lab.lab_account (
+  account_id bigint PRIMARY KEY, segment text NOT NULL,
+  balance numeric(19,2) NOT NULL, updated_at timestamp NOT NULL
+);
+INSERT INTO franckpachot_lake_lab.lab_account
+SELECT id, CASE WHEN id &lt;= 9900 THEN &#x27;COMMON&#x27; ELSE &#x27;RARE&#x27; END,
+       1000.00, timestamp &#x27;2026-01-01&#x27;
+FROM generate_series(1,10000) AS id;
+SELECT duckdb.raw_query($duckdb$
+COPY (SELECT account_id, segment, balance
+      FROM pgduckdb.franckpachot_lake_lab.lab_account)
+TO &#x27;az://onelake.blob.fabric.microsoft.com/&lt;WORKSPACE_GUID&gt;/&lt;ITEM_GUID&gt;/Files/franckpachot_lab/&lt;RUN_ID&gt;/accounts.parquet&#x27;
+(FORMAT PARQUET)
+$duckdb$);</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>05</span>
+                    <div><h3>Compare values and duplicate multiplicities</h3><p>Run after the export using the same RUN_ID and unchanged fixture. A nonzero difference count is a failed validation: retain both copies and stop publication or source deletion. EXCEPT ALL preserves duplicate counts, while a row-count comparison alone can miss changed or substituted records.</p><pre><code>WITH expected AS (
+  SELECT account_id, segment, balance
+  FROM franckpachot_lake_lab.lab_account
+), actual AS (
+  SELECT account_id, segment, balance FROM read_parquet(
+    &#x27;az://onelake.blob.fabric.microsoft.com/&lt;WORKSPACE_GUID&gt;/&lt;ITEM_GUID&gt;/Files/franckpachot_lab/&lt;RUN_ID&gt;/accounts.parquet&#x27;
+  )
+), differences AS (
+  (SELECT * FROM expected EXCEPT ALL SELECT * FROM actual)
+  UNION ALL
+  (SELECT * FROM actual EXCEPT ALL SELECT * FROM expected)
+)
+SELECT count(*) AS differing_rows FROM differences;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>06</span>
+                    <div><h3>Rehearse the failure ledger before deleting anything</h3><p>This is a workflow acceptance checklist, not a claim that external side effects are transactional or that the source example is a complete production deletion protocol. Interrupt each boundary in a disposable test, including after the file exists but before success is recorded. Remove only the dedicated test output after verification; retain credentials and objects still needed by other sessions.</p><pre><code>batch_selected -&gt; immutable_export -&gt; values_verified -&gt; published
+    -&gt; source_deleted_under_explicit_concurrency_rule -&gt; audited
+
+For each boundary record:
+  batch ID and selected keys/versions
+  output URI, version/hash, schema and duplicate-aware validation
+  retry decision if the output already exists
+  reconciliation after object success / database failure
+  refusal to delete changed or unverified source rows
+
+After the test, drop only franckpachot_lake_lab and the lab server/mapping;
+remove only this RUN_ID&#x27;s test files through authorized storage tooling.</code></pre></div>
+                </article>
+            </section>
+      <section class="chapter resources" id="sources">
+                <p class="chapter__number">09</p><h2>Source articles</h2>
+                <p class="chapter__intro">Optional deep dives with the complete experiments and product-version context behind this guide.</p>
+        <div class="source-grid">        <a href="https://dev.to/franckpachot/zero-etl-readwrite-to-microsoft-fabric-onelake-from-azure-database-for-postgresql-with-pgduckdb-37k2"><strong>Zero-ETL Read/Write to Microsoft Fabric OneLake from Azure Database for PostgreSQL with pg_duckdb</strong><span>dev.to · 2026-12-03</span></a>
+        <a href="https://dev.to/franckpachot/the-full-pgduckdb-extension-on-azure-database-for-postgresql-2hh7"><strong>Full pg_duckdb on Azure Database for PostgreSQL</strong><span>dev.to · 2026-10-08</span></a>
+        <a href="https://dev.to/franckpachot/load-csv-and-json-from-azure-blob-into-postgres-with-pgduckdb-1gjd"><strong>Load CSV and JSON from Azure Blob into Postgres with pg_duckdb</strong><span>dev.to · 2026-10-23</span></a>
+        <a href="https://dev.to/franckpachot/query-a-partitioned-data-lake-in-azure-blob-with-pgduckdb-31pc"><strong>Query a partitioned data lake in Azure Blob with pg_duckdb</strong><span>dev.to · 2026-10-17</span></a>
+        <a href="https://dev.to/franckpachot/archive-cold-postgres-data-to-azure-blob-and-keep-querying-it-with-pgduckdb-8ej"><strong>Archive cold Postgres data to Azure Blob and keep querying it with pg_duckdb</strong><span>dev.to · 2026-10-11</span></a>
+        <a href="https://dev.to/franckpachot/automate-the-postgres-to-blob-archive-with-a-durable-workflow-pgdurable-pgduckdb-2edc"><strong>Automate Postgres-to-Blob with durable workflow (pg_durable + pg_duckdb) in Azure Database for PostgreSQL</strong><span>dev.to · 2026-10-13</span></a>
+        <a href="https://dev.to/franckpachot/gdpr-data-minimization-with-pgduckdb-join-azure-blob-facts-to-erasable-customer-data-in-postgres-4ce8"><strong>GDPR data minimization with pg_duckdb: join Azure Blob facts to erasable customer data in Postgres</strong><span>dev.to · 2026-10-15</span></a>
+        <a href="https://dev.to/franckpachot/pgduckdb-quietly-ignored-forceexecution-on-my-numeric-column-h2m"><strong>pg_duckdb quietly ignored force_execution on my numeric column</strong><span>dev.to · 2026-10-23</span></a></div>
+      </section>
+      <footer class="book-footer"><div><strong>Franck Pachot</strong><span>🇨🇭 Database Developer Advocate</span></div><p>Product behavior changes across versions. Verify every physical claim on the system you operate.</p><a href="../">Continue through the minibook collection →</a></footer>
+    </main>
+  </div>
+  <script src="../book.js"></script>
+</body>
+</html>

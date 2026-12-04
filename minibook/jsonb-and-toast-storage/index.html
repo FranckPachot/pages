@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en" style="--accent:#507546">
+<head>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-LFQ153SCQM"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-LFQ153SCQM');
+</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Trace a JSONB value through heap tuples, compression, external chunks, expression evaluation, and updates, then measure the physical consequences of a document-shaped schema.">
+  <meta name="author" content="Franck Pachot">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://franckpachot.github.io/pages/minibook/jsonb-and-toast-storage/">
+  <link rel="icon" type="image/png" href="../../favicon.png">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="JSONB and TOAST Storage: Compression eligibility, locality, and amplification">
+  <meta property="og:description" content="Trace a JSONB value through heap tuples, compression, external chunks, expression evaluation, and updates, then measure the physical consequences of a document-shaped schema.">
+  <meta property="og:url" content="https://franckpachot.github.io/pages/minibook/jsonb-and-toast-storage/">
+  <meta property="og:image" content="https://franckpachot.github.io/pages/franck-pachot-linkedin.jpg">
+  <title>JSONB and TOAST Storage: Compression eligibility, locality, and amplification | Franck Pachot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Newsreader:opsz,wght@6..72,500;600;700&amp;display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../book.css">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"JSONB and TOAST Storage: Compression eligibility, locality, and amplification","description":"Trace a JSONB value through heap tuples, compression, external chunks, expression evaluation, and updates, then measure the physical consequences of a document-shaped schema.","author":{"@type":"Person","name":"Franck Pachot","url":"https://franckpachot.github.io/pages/"},"url":"https://franckpachot.github.io/pages/minibook/jsonb-and-toast-storage/"}</script>
+</head>
+<body>
+  <header class="book-bar">
+    <a class="book-bar__author" href="../../"><img src="../../franck-pachot-linkedin.jpg" alt="" width="42" height="42"><span><strong>Franck Pachot</strong><small>Database Developer Advocate</small></span></a>
+    <span class="book-bar__label">Minibook 44 · Database field guides</span>
+    <a class="book-bar__back" href="../">All minibooks</a>
+  </header>
+  <div class="reading-progress" aria-hidden="true"><span id="reading-progress"></span></div>
+  <div class="book-layout">
+    <aside class="contents" aria-label="Table of contents"><p class="contents__title">Contents</p><ol>
+        <li><a href="#chapter-1">A document is a value inside a row</a></li>
+        <li><a href="#chapter-2">The activation gate and reduction target are different</a></li>
+        <li><a href="#chapter-3">Storage strategy is permission, not a placement command</a></li>
+        <li><a href="#chapter-4">Field projection can still reconstruct a large value</a></li>
+        <li><a href="#chapter-5">A small logical update has several physical costs</a></li>
+        <li><a href="#chapter-6">Expose selective fields to the planner</a></li>
+        <li><a href="#chapter-7">Choose the boundary using a falsifiable lab</a></li>
+        <li><a href="#field-manual">Field manual</a></li>
+        <li><a href="#sources">Sources</a></li>
+      </ol><div class="contents__status"><span></span> Living minibook</div></aside>
+    <main class="book">
+      <header class="hero">
+        <p class="eyebrow">Database field guide · 44</p>
+        <h1>JSONB and TOAST Storage</h1>
+        <p class="hero__subtitle">Compression eligibility, locality, and amplification</p>
+        <p class="hero__lede">Trace a JSONB value through heap tuples, compression, external chunks, expression evaluation, and updates, then measure the physical consequences of a document-shaped schema.</p>
+        <div class="hero__meta"><span>Franck Pachot</span><span>8 chapters</span><span>PostgreSQL · JSONB · TOAST · compression · HOT</span></div>
+      </header>
+    <section class="premise"><p>Build the mental model before choosing the mechanism.</p><span>This minibook was AI-generated from Franck Pachot's archived blog posts. Links to the original articles are included for source context and verification.</span></section>
+      <section class="chapter" id="chapter-1">
+        <p class="chapter__number">01</p>
+        <h2>A document is a value inside a row</h2>
+        <p class="chapter__intro">JSONB is a typed binary representation, not an already-compressed document or a storage engine. PostgreSQL&#x27;s ordinary heap stores tuples in fixed-size pages; eligible wide column values can be compressed or externalized to an associated TOAST relation. That mechanism keeps small key columns accessible without reconstructing the payload. It does not impose a two-kilobyte maximum on either a row or a JSONB value.</p>
+        <ul class="principles"><li>Separate logical JSONB size, stored datum size, and allocated relation size.</li><li>Keep aggregate boundaries and access patterns distinct from physical placement.</li><li>A BSON extension using TOAST inherits these storage decisions too.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-2">
+        <p class="chapter__number">02</p>
+        <h2>The activation gate and reduction target are different</h2>
+        <p class="chapter__intro">The PostgreSQL 19 RC1 compression experiment distinguished the fixed whole-tuple activation threshold from the per-table toast_tuple_target used after the toaster is invoked. Lowering the target did not make small fresh tuples reach compression. On the tested aligned builds, increasing page size from 8 to 16 to 32 KiB raised the activation boundary, so some compressible documents stopped being candidates.</p>
+        <ul class="principles"><li>Do not use block_size divided by four as an exact universal threshold.</li><li>Reconstruct fresh input when comparing policies instead of copying an existing compressed datum.</li><li>Treat a different page size as a separate server build and cluster, not a session setting.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-3">
+        <p class="chapter__number">03</p>
+        <h2>Storage strategy is permission, not a placement command</h2>
+        <p class="chapter__intro">EXTENDED permits compression and external storage; EXTERNAL permits external storage without compression; MAIN favors inline storage but can externalize as a last resort; PLAIN permits neither. Compression method selection does not override those policies. Changing a column option does not automatically recompress existing stored values, and unchanged external values can be reused by an UPDATE.</p>
+        <ul class="principles"><li>Inspect attstorage and attcompression alongside the table&#x27;s reloptions.</li><li>Measure the accepted compression method, not just its configured default.</li><li>A larger toast_tuple_target can retain more inline data while changing which reduction steps run.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-4">
+        <p class="chapter__number">04</p>
+        <h2>Field projection can still reconstruct a large value</h2>
+        <p class="chapter__intro">A predicate or projection on one JSON path may require fetching and decompressing the underlying value. The archived tests measured additional TOAST buffer work for repeated extraction and for serializing the full document. A lateral jsonb_to_record projection reduced repeated work in that query shape, but it is not a universal promise of one detoast per row for all expressions or plans.</p>
+        <ul class="principles"><li>Compare rows, projected fields, serialization, buffers, and output size.</li><li>Use EXPLAIN SERIALIZE on a supporting server when output conversion is part of the question.</li><li>Test a changed expression rather than assuming JSON syntax predicts physical access.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-5">
+        <p class="chapter__number">05</p>
+        <h2>A small logical update has several physical costs</h2>
+        <p class="chapter__intro">Changing a JSONB field creates a new row version and may build a new external representation. HOT can avoid ordinary index maintenance only when page space and indexed-column dependency rules permit it. An expression index referencing the JSONB column can prevent HOT when that column changes, even if its extracted indexed field appears unchanged. JSONB updates are not universally non-HOT, and an untouched external attribute is not necessarily rewritten.</p>
+        <ul class="principles"><li>Count WAL bytes, index work, new tuple versions, and relation growth separately.</li><li>Test with and without the relevant index on identically prepared fixtures.</li><li>Keep fillfactor, checkpoint state, vacuum progress, and transaction horizons in the record.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-6">
+        <p class="chapter__number">06</p>
+        <h2>Expose selective fields to the planner</h2>
+        <p class="chapter__intro">An expression index can provide an access path and expression statistics; PostgreSQL 14+ expression statistics can improve estimates without adding an index. Neither guarantees an index-only plan for every JSON expression. Frequently filtered, ordered, joined, or independently updated fields may deserve typed columns, leaving flexible or colder attributes in JSONB. The decision should follow workload evidence rather than a blanket relational-versus-document rule.</p>
+        <ul class="principles"><li>Match expression types and casts between predicates, statistics, and indexes.</li><li>Compare estimated rows with actual rows before attributing a slow join to storage.</li><li>Price read gains against write amplification and additional maintenance.</li></ul>
+      </section>
+      <section class="chapter" id="chapter-7">
+        <p class="chapter__number">07</p>
+        <h2>Choose the boundary using a falsifiable lab</h2>
+        <p class="chapter__intro">The newest compression article measures stored representations, not end-to-end query capacity. Earlier read and update experiments establish particular amplification mechanisms, not universal timing ratios. Use the same logical data and result invariant to compare inline, compressed, external, and decomposed designs. Preserve transaction semantics, include output conversion where relevant, and retain representative document-size and update-frequency distributions.</p>
+        <ul class="principles"><li>Start with a small deterministic fixture and one changed policy.</li><li>Keep an uncompressed reconstruction distinct from the stored representation.</li><li>Stop at the observed mechanism; do not infer another engine&#x27;s cost from PostgreSQL counters.</li></ul>
+      </section>
+            <section class="chapter field-manual" id="field-manual">
+                <p class="chapter__number">08</p><h2>Field manual</h2>
+                <p class="chapter__intro">Concrete mechanics, diagnostic evidence, and executable patterns to carry into a real system.</p>
+        <article class="technical-section">
+                    <span>01</span>
+                    <div><h3>Create fresh document values across the size boundary</h3><p>Use a disposable PostgreSQL 19 database. This small, deterministic lab supplements the shared relational fixture; it is not a throughput benchmark. Explicit pglz avoids assuming an LZ4-enabled build. The view constructs fresh values for each insert rather than copying an already compressed datum.</p><pre><code>SELECT version();
+SHOW block_size;
+SHOW default_toast_compression;
+CREATE SCHEMA franckpachot_toast_lab;
+CREATE VIEW franckpachot_toast_lab.input AS
+SELECT n, jsonb_build_object(&#x27;name&#x27;,&#x27;example&#x27;, &#x27;counter&#x27;,0,
+       &#x27;padding&#x27;,repeat(&#x27;x&#x27;,n)) AS doc
+FROM (VALUES (500),(1500),(2500),(5000),(12000)) AS sizes(n);
+CREATE TABLE franckpachot_toast_lab.extended_case (
+  n integer PRIMARY KEY, doc jsonb COMPRESSION pglz
+);
+CREATE TABLE franckpachot_toast_lab.target_case (
+  n integer PRIMARY KEY, doc jsonb COMPRESSION pglz
+) WITH (toast_tuple_target=200);
+INSERT INTO franckpachot_toast_lab.extended_case SELECT * FROM franckpachot_toast_lab.input;
+INSERT INTO franckpachot_toast_lab.target_case SELECT * FROM franckpachot_toast_lab.input;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>02</span>
+                    <div><h3>Inspect representation, not assumed compression</h3><p>These PostgreSQL 19 functions distinguish a reconstructed JSONB value, the stored datum, the accepted codec, and an external chunk identity. The reconstruction is suitable for these ordinary JSON inputs, not a universal binary-size identity. An external datum&#x27;s pg_column_size is not its inline TOAST pointer size.</p><pre><code>SELECT &#x27;default&#x27; AS policy, n,
+       pg_column_size(doc::text::jsonb) AS reconstructed_bytes,
+       pg_column_size(doc) AS stored_bytes,
+       pg_column_compression(doc) AS codec,
+       pg_column_toast_chunk_id(doc) IS NOT NULL AS external
+FROM franckpachot_toast_lab.extended_case
+UNION ALL
+SELECT &#x27;target_200&#x27;, n, pg_column_size(doc::text::jsonb),
+       pg_column_size(doc), pg_column_compression(doc),
+       pg_column_toast_chunk_id(doc) IS NOT NULL
+FROM franckpachot_toast_lab.target_case
+ORDER BY n, policy;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>03</span>
+                    <div><h3>Compare storage permission before the first insert</h3><p>Run after the first fixture setup. Set EXTERNAL before inserting fresh values, so policy changes are not confused with an automatic rewrite. The compressible input deliberately makes compression eligibility visible; real document distributions need separate tests. MAIN and PLAIN require their own fresh tables, not reinterpretation of these rows.</p><pre><code>CREATE TABLE franckpachot_toast_lab.external_case (
+  n integer PRIMARY KEY, doc jsonb COMPRESSION pglz
+);
+ALTER TABLE franckpachot_toast_lab.external_case
+  ALTER COLUMN doc SET STORAGE EXTERNAL;
+INSERT INTO franckpachot_toast_lab.external_case
+SELECT * FROM franckpachot_toast_lab.input;
+SELECT n, pg_column_size(doc), pg_column_compression(doc),
+       pg_column_toast_chunk_id(doc) IS NOT NULL AS external
+FROM franckpachot_toast_lab.external_case ORDER BY n;
+SELECT attname, attstorage, attcompression FROM pg_attribute
+WHERE attrelid=&#x27;franckpachot_toast_lab.external_case&#x27;::regclass
+  AND attnum &gt; 0 AND NOT attisdropped;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>04</span>
+                    <div><h3>Expose projection and serialization work</h3><p>Use the EXTERNAL fixture to make out-of-line reads visible. On PostgreSQL 19, SERIALIZE TEXT includes result-conversion work without transferring the output to the client. Compare results and buffers across these shapes; a lateral rewrite is a tested alternative, not a guaranteed universal detoasting count.</p><pre><code>EXPLAIN (ANALYZE, BUFFERS, SERIALIZE TEXT)
+SELECT n, doc, doc-&gt;&gt;&#x27;name&#x27;, doc-&gt;&gt;&#x27;padding&#x27;
+FROM franckpachot_toast_lab.external_case;
+EXPLAIN (ANALYZE, BUFFERS, SERIALIZE TEXT)
+SELECT n, fields.name, fields.padding
+FROM franckpachot_toast_lab.external_case
+CROSS JOIN LATERAL jsonb_to_record(doc)
+  AS fields(name text, padding text);</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>05</span>
+                    <div><h3>Keep expression statistics separate from an index</h3><p>This PostgreSQL 14+ template uses the small fixture to show the mechanism; five rows cannot establish a useful plan-performance comparison. For selectivity experiments, scale the shared fixture with a controlled COMMON/RARE distribution. Both statements require ANALYZE; choose independently whether the workload needs the index&#x27;s access path.</p><pre><code>CREATE STATISTICS franckpachot_toast_lab.name_stats
+ON ((doc-&gt;&gt;&#x27;name&#x27;))
+FROM franckpachot_toast_lab.extended_case;
+ANALYZE franckpachot_toast_lab.extended_case;
+EXPLAIN SELECT * FROM franckpachot_toast_lab.extended_case
+WHERE doc-&gt;&gt;&#x27;name&#x27;=&#x27;example&#x27;;
+CREATE INDEX ON franckpachot_toast_lab.extended_case ((doc-&gt;&gt;&#x27;name&#x27;));
+ANALYZE franckpachot_toast_lab.extended_case;</code></pre></div>
+                </article>
+        <article class="technical-section">
+                    <span>06</span>
+                    <div><h3>Measure the indexed-column update boundary</h3><p>The expression index references doc even though this update changes counter rather than name. EXPLAIN ANALYZE executes the UPDATE. Use WAL and buffer evidence, then repeat on a freshly prepared unindexed control with the same page-space and checkpoint conditions; this tiny example cannot guarantee a particular HOT ratio or timing. Run in autocommit and preserve observations before the exact lab cleanup.</p><pre><code>EXPLAIN (ANALYZE, WAL, BUFFERS)
+UPDATE franckpachot_toast_lab.extended_case
+SET doc=jsonb_set(doc,&#x27;{counter}&#x27;,to_jsonb((doc-&gt;&gt;&#x27;counter&#x27;)::integer+1))
+WHERE n=5000;
+SELECT pg_stat_force_next_flush();
+SELECT pg_stat_clear_snapshot();
+SELECT relname, n_tup_upd, n_tup_hot_upd
+FROM pg_stat_user_tables WHERE schemaname=&#x27;franckpachot_toast_lab&#x27;;
+-- Save the comparison before removing only this lab&#x27;s objects.
+DROP SCHEMA franckpachot_toast_lab CASCADE;</code></pre></div>
+                </article>
+            </section>
+      <section class="chapter resources" id="sources">
+                <p class="chapter__number">09</p><h2>Source articles</h2>
+                <p class="chapter__intro">Optional deep dives with the complete experiments and product-version context behind this guide.</p>
+        <div class="source-grid">        <a href="https://dev.to/franckpachot/postgresql-document-compression-toast-thresholds-storage-policies-and-page-size-oh4"><strong>PostgreSQL document compression: TOAST thresholds, storage policies, and page size</strong><span>dev.to · 2026-11-02</span></a>
+        <a href="https://dev.to/franckpachot/postgresql-jsonb-size-limits-to-prevent-toast-slicing-9e8"><strong>PostgreSQL JSONB Size Limits to Prevent TOAST Slicing</strong><span>dev.to · 2025-08-27</span></a>
+        <a href="https://dev.to/mongodb/jsonb-detoasting-read-amplification-4ikj"><strong>JSONB DeTOASTing (read amplification) when using PostgreSQL as a Document Database</strong><span>dev.to · 2025-06-04</span></a>
+        <a href="https://dev.to/mongodb/no-hot-updates-on-jsonb-13k7"><strong>No HOT updates on JSONB (write amplification) performance impact</strong><span>dev.to · 2025-05-31</span></a>
+        <a href="https://dev.to/franckpachot/jsonb-performance-declare-access-patterns-to-postgresql-query-planner-2cip"><strong>JSONB performance: declare access patterns to PostgreSQL query planner</strong><span>dev.to · 2026-11-20</span></a>
+        <a href="https://dev.to/mongodb/no-index-only-scan-on-jsonb-fields-and-with-even-scalar-6n6"><strong>No Index Only Scan on JSONB Fields (even on scalar)</strong><span>dev.to · 2025-05-23</span></a>
+        <a href="https://dev.to/mongodb/postgresql-jsonb-indexing-limitations-with-b-tree-and-gin-3851"><strong>PostgreSQL JSONB Indexing Limitations with B-Tree and GIN</strong><span>dev.to · 2025-04-15</span></a></div>
+      </section>
+      <footer class="book-footer"><div><strong>Franck Pachot</strong><span>🇨🇭 Database Developer Advocate</span></div><p>Product behavior changes across versions. Verify every physical claim on the system you operate.</p><a href="../">Continue through the minibook collection →</a></footer>
+    </main>
+  </div>
+  <script src="../book.js"></script>
+</body>
+</html>
