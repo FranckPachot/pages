@@ -530,7 +530,7 @@ EXTRA_BOOKS = [
             chapter("Federation does not create one transaction", "A local statement can read several systems without giving them one MVCC snapshot, commit protocol, or failure boundary. Reproducible analytics must state the consistency point of every source.", "Record source snapshot or file version.", "Separate read consistency from query syntax.", "Define retry behavior for partial remote failures."),
             chapter("Compare complete data paths", "Embedded DuckDB, a foreign data wrapper, a native managed-service extension, and extract-then-query pipelines optimize different constraints. Compare setup, pushdown, transfer, cache state, concurrency, and governance rather than one warm runtime.", "Use the same data and result invariant.", "Report planning and startup separately.", "Include upgrade, recovery, and observability costs."),
         ],
-        "sources": ["Full pg_duckdb on Azure Database for PostgreSQL", "Amazon Aurora's analytics is gated DuckDB: comparison with pg_duckdb", "DuckDB on YugabyteDB", "DuckDB to query MongoDB", "Oracle FDW on Azure Database for PostgreSQL", "Query Amazon Redshift from YugabyteDB though PostgreSQL Foreign Data Wrapper and VPC peering"],
+        "sources": ["Full pg_duckdb on Azure Database for PostgreSQL", "Amazon Aurora's analytics is gated DuckDB: comparison with open-source pg_duckdb", "DuckDB on YugabyteDB", "DuckDB to query MongoDB", "Oracle FDW on Azure Database for PostgreSQL", "Query Amazon Redshift from YugabyteDB though PostgreSQL Foreign Data Wrapper and VPC peering"],
     },
 ]
 

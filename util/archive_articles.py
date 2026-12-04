@@ -352,6 +352,12 @@ def archive_devto(
             except json.JSONDecodeError:
                 detail = api_get(f"/articles/{article_id}")
                 write_json_atomic(path, detail)
+            if (
+                (summary.get("edited_at") or "") > (detail.get("edited_at") or "")
+                or summary.get("title") != detail.get("title")
+            ):
+                detail = get_devto_article_detail(summary)
+                write_json_atomic(path, detail)
         devto_manifest_entry(root, path, detail)
         print(f"Dev.to {position}/{len(summaries)}: {detail.get('title', article_id)}")
     return inventory_devto(root)

@@ -26,6 +26,8 @@ python util/archive_articles.py
 
 The command discovers current DBI Services, Dev.to, Yugabyte, JAVAPRO, Microsoft Tech Community, and CERN articles; rescans the local Medium export; downloads only snapshots that are not already present; and regenerates the manifest.
 
+For DEV, an existing snapshot is also refreshed when the public listing reports a newer edit or a changed title, so corrections to published articles reach the index during daily updates.
+
 DEV discovery and public-impact collection share the chronological
 `/api/articles/latest` listing, verify the requested author, and deduplicate
 article IDs across pages. This avoids counting overlapping feed pages as new

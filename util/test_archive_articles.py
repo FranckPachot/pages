@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Regression checks for publication archive discovery."""
 
+import json
+import tempfile
 import urllib.error
+from pathlib import Path
 from unittest.mock import patch
 
 import archive_articles
@@ -54,6 +57,40 @@ def main() -> None:
                 assert message in str(error)
             else:
                 raise AssertionError("Invalid DEV pagination must be rejected")
+
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        root = Path(temporary_directory)
+        directory = root / "devto" / "articles"
+        directory.mkdir(parents=True)
+        snapshots = [
+            {
+                **article(number),
+                "title": f"Article {number}",
+                "edited_at": "2026-12-01T10:00:00Z",
+                "body_markdown": "Original body",
+            }
+            for number in (1, 2, 3)
+        ]
+        for snapshot in snapshots:
+            (directory / f"{snapshot['id']}.json").write_text(
+                json.dumps(snapshot), encoding="utf-8"
+            )
+        summaries = [dict(snapshot) for snapshot in snapshots]
+        summaries[0]["edited_at"] = "2026-12-02T10:00:00Z"
+        summaries[2]["title"] = "Updated title"
+        refreshed = [
+            {**summaries[0], "body_markdown": "Revised body"},
+            summaries[2],
+        ]
+        with (
+            patch.object(archive_articles, "list_devto_articles", return_value=summaries),
+            patch.object(archive_articles, "get_devto_article_detail", side_effect=refreshed) as fetch,
+        ):
+            archive_articles.archive_devto(root, "franckpachot", False, None)
+        assert [call.args[0]["id"] for call in fetch.call_args_list] == [1, 3]
+        assert json.loads((directory / "1.json").read_text(encoding="utf-8"))["body_markdown"] == "Revised body"
+        assert json.loads((directory / "2.json").read_text(encoding="utf-8")) == snapshots[1]
+        assert json.loads((directory / "3.json").read_text(encoding="utf-8"))["title"] == "Updated title"
 
 
 if __name__ == "__main__":
