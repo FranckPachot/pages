@@ -47,6 +47,10 @@ def main() -> None:
         "PostgreSQL 17 reads 8 KiB pages in 9.2 ms.",
         ["PostgreSQL"],
     ) == ["PostgreSQL 17"]
+    assert infer_versions(
+        "PostgreSQL ran on a 16-vCore writer with 8 vCPUs in a control; PostgreSQL 18.7.",
+        ["PostgreSQL"],
+    ) == ["PostgreSQL 18.7"]
     assert infer_versions("PostgreSQL 8.4,9.3", ["PostgreSQL"]) == [
         "PostgreSQL 8.4",
         "PostgreSQL 9.3",

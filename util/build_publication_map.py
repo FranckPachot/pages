@@ -298,7 +298,7 @@ def infer_versions(signal: str, databases: list[str]) -> list[str]:
                 if re.search(r"\d\.$", before) or re.match(r"(?:,\d{3}\b|\.\d)", after):
                     continue
                 if re.match(
-                    r"\s*-?\s*(?:(?:[KMGT]i?B|bytes?|pages?|rows?|ms|milliseconds?|seconds?|minutes?|hours?)\b|%)",
+                    r"\s*-?\s*(?:(?:[KMGT]i?B|vCores?|vCPUs?|bytes?|pages?|rows?|ms|milliseconds?|seconds?|minutes?|hours?)\b|%)",
                     after,
                     re.I,
                 ):
