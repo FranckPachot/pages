@@ -38,7 +38,7 @@ Use these counts to locate the strongest parts of the corpus. One publication ma
 
 ### PostgreSQL
 
-Distributed Databases (269), Cloud & Infrastructure (256), Indexing (240), Performance & Benchmarking (211), Internals & Storage (208), Transactions & Consistency (175), Migration & Compatibility (174), Operations & Observability (108), Data Modeling & SQL (95), Query Optimization (93), JSON & Documents (75), High Availability & Replication (69), Events & Community (44), Development & Drivers (38), Backup & Recovery (27), Security (22), AI & Search (15), General Database (14)
+Distributed Databases (269), Cloud & Infrastructure (256), Indexing (240), Performance & Benchmarking (211), Internals & Storage (208), Transactions & Consistency (175), Migration & Compatibility (174), Operations & Observability (108), Data Modeling & SQL (96), Query Optimization (93), JSON & Documents (75), High Availability & Replication (69), Events & Community (44), Development & Drivers (38), Backup & Recovery (27), Security (22), AI & Search (15), General Database (14)
 
 ### Oracle Database
 
@@ -70,7 +70,7 @@ Transactions & Consistency (13), Data Modeling & SQL (12), Cloud & Infrastructur
 
 ### Azure HorizonDB
 
-Cloud & Infrastructure (20), Internals & Storage (14), Performance & Benchmarking (12), Operations & Observability (8), Migration & Compatibility (6), Data Modeling & SQL (6), Events & Community (5), High Availability & Replication (5), Indexing (4), Transactions & Consistency (4), AI & Search (4), Query Optimization (3), Development & Drivers (2), Backup & Recovery (1), Distributed Databases (1), JSON & Documents (1)
+Cloud & Infrastructure (20), Internals & Storage (14), Performance & Benchmarking (12), Operations & Observability (8), Data Modeling & SQL (7), Migration & Compatibility (6), Events & Community (5), High Availability & Replication (5), Indexing (4), Transactions & Consistency (4), AI & Search (4), Query Optimization (3), Development & Drivers (2), Backup & Recovery (1), Distributed Databases (1), JSON & Documents (1)
 
 ### DocumentDB
 
@@ -5153,7 +5153,7 @@ Every deduplicated publication in `archive-manifest.json` appears once below. En
 
 ### 2026
 
-- [SLOB-style random reads on an existing HammerDB dataset](https://dev.to/franckpachot/slob-style-random-reads-on-an-existing-hammerdb-dataset-3feo) - 2026-12-17 | Dev.to | Azure HorizonDB, PostgreSQL | Indexing, Performance & Benchmarking, Internals & Storage, Cloud & Infrastructure; archive: [devto/articles/5286544.json](devto/articles/5286544.json)
+- [SLOB-style random reads on an existing HammerDB dataset](https://dev.to/franckpachot/slob-style-random-reads-on-an-existing-hammerdb-dataset-3feo) - 2026-12-17 | Dev.to | Azure HorizonDB, PostgreSQL | Indexing, Performance & Benchmarking, Internals & Storage, Cloud & Infrastructure, Data Modeling & SQL; archive: [devto/articles/5286544.json](devto/articles/5286544.json)
   Evidence note: On HorizonDB PostgreSQL 18.7, replays distinct TID-addressed pages from an existing HammerDB heap to separate remote reads, SSD-cache hits and shared-buffer hits. Uses out-of-range tuple offsets to avoid hint-bit writes and target-node SSDCACHE counters; a serial component test, not application throughput or maximum IOPS.
 - [Oracle unindexed foreign keys: from a TM queue to a TX wait](https://dev.to/franckpachot/oracle-unindexed-foreign-keys-from-a-tm-queue-to-a-tx-wait-1lc) - 2026-12-14 | Dev.to | Oracle Database, PostgreSQL | Indexing, Performance & Benchmarking, Transactions & Consistency, Data Modeling & SQL; archive: [devto/articles/5263204.json](devto/articles/5263204.json)
   Evidence note: In Oracle 23ai Free 23.5 and 26ai Free 23.26.4 labs, fix 32455005 moves unindexed-FK parent deletes from queued Share TM to TX waits on existing child work. Share TM is still attempted and released before the child scan; same-key inserts wait for the parent's transaction, while an FK index still reduces wait scope and scan cost.
