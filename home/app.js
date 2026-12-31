@@ -10,6 +10,7 @@
     category: "",
     source: "",
     employment: "",
+    series: "",
     yearFrom: catalog.year_min,
     yearTo: catalog.year_max,
     sort: "newest",
@@ -25,6 +26,7 @@
     category: document.querySelector("#category"),
     source: document.querySelector("#source"),
     employment: document.querySelector("#employment"),
+    series: document.querySelector("#series"),
     sort: document.querySelector("#sort"),
     results: document.querySelector("#results"),
     resultCount: document.querySelector("#result-count"),
@@ -34,6 +36,7 @@
     loadMore: document.querySelector("#load-more"),
     clearYear: document.querySelector("#clear-year"),
     reset: document.querySelector("#reset-filters"),
+    recap: document.querySelector("#year-recap"),
   };
 
   const sourceNames = Object.fromEntries(
@@ -59,6 +62,23 @@
     YugabyteDB: "yugabytedb.svg",
   };
   const databaseColors = catalog.database_colors;
+  const seriesById = Object.fromEntries((catalog.series || []).map((series) => [series.id, series]));
+  const facetFields = {
+    database: "databases",
+    version: "versions",
+    category: "categories",
+    source: "source_key",
+    employment: "employment_period",
+    series: "series_id",
+  };
+  const facetDefaults = {
+    database: "All databases",
+    version: "All version mentions",
+    category: "All categories",
+    source: "All sources",
+    employment: "All companies and dates",
+    series: "All series",
+  };
 
   function option(select, value, label) {
     const element = document.createElement("option");
@@ -67,16 +87,32 @@
     select.append(element);
   }
 
-  function populateOptions() {
-    Object.entries(catalog.database_counts).forEach(([value, count]) => option(elements.database, value, `${value} · ${count}`));
-    Object.entries(catalog.version_counts).forEach(([value, count]) => option(elements.version, value, `${value} · ${count}`));
-    Object.entries(catalog.category_counts).forEach(([value, count]) => option(elements.category, value, `${value} · ${count}`));
-    Object.entries(catalog.source_counts)
-      .sort((left, right) => sourceNames[left[0]].localeCompare(sourceNames[right[0]]))
-      .forEach(([value, count]) => option(elements.source, value, `${sourceNames[value]} · ${count}`));
-    catalog.employment_periods.forEach((period) => (
-      option(elements.employment, period.key, `${period.company} · ${period.range} · ${period.count}`)
-    ));
+  function facetLabel(key, value) {
+    if (key === "source") return sourceNames[value] || value;
+    if (key === "employment") {
+      const period = catalog.employment_periods.find((candidate) => candidate.key === value);
+      return period ? `${period.company} · ${period.range}` : value;
+    }
+    if (key === "series") return seriesById[value]?.title || value;
+    return value;
+  }
+
+  function updateFacetOptions() {
+    Object.entries(facetFields).forEach(([key, field]) => {
+      const counts = new Map();
+      catalog.publications.filter((publication) => matches(publication, key)).forEach((publication) => {
+        const values = Array.isArray(publication[field]) ? publication[field] : [publication[field]];
+        values.filter(Boolean).forEach((value) => counts.set(value, (counts.get(value) || 0) + 1));
+      });
+      if (state[key] && !counts.has(state[key])) counts.set(state[key], 0);
+      const select = elements[key];
+      select.replaceChildren();
+      option(select, "", facetDefaults[key]);
+      [...counts].sort((left, right) => right[1] - left[1]
+        || facetLabel(key, left[0]).localeCompare(facetLabel(key, right[0])))
+        .forEach(([value, count]) => option(select, value, `${facetLabel(key, value)} · ${count}`));
+      select.value = state[key];
+    });
   }
 
   function databaseLogo(value) {
@@ -166,12 +202,14 @@
       ...Object.entries(databaseColors)
         .filter(([database]) => visibleDatabases.has(database))
         .map(([database, color]) => {
-          const item = document.createElement("span");
+          const item = document.createElement("button");
+          item.type = "button";
           item.className = "timeline-legend__item";
           item.style.borderColor = color;
-          item.setAttribute("role", "img");
-          item.setAttribute("aria-label", database);
+          item.setAttribute("aria-label", `Filter by ${database}`);
+          item.setAttribute("aria-pressed", String(state.database === database));
           item.title = database;
+          item.addEventListener("click", () => applyFilter("database", database));
           item.append(databaseLogo(database));
           return item;
         }),
@@ -199,14 +237,14 @@
     return draft ? [...state.query, draft] : state.query;
   }
 
-  function matches(publication) {
+  function matches(publication, ignoredFacet = "") {
     const terms = effectiveQueryTerms().map((term) => term.toLocaleLowerCase());
     return terms.every((term) => publication.search_text.includes(term))
-      && (!state.database || publication.databases.includes(state.database))
-      && (!state.version || publication.versions.includes(state.version))
-      && (!state.category || publication.categories.includes(state.category))
-      && (!state.source || publication.source_key === state.source)
-      && (!state.employment || publication.employment_period === state.employment)
+      && Object.entries(facetFields).every(([key, field]) => {
+        if (key === ignoredFacet || !state[key]) return true;
+        return Array.isArray(publication[field])
+          ? publication[field].includes(state[key]) : publication[field] === state[key];
+      })
       && publication.year >= state.yearFrom
       && publication.year <= state.yearTo;
   }
@@ -219,15 +257,26 @@
     return publications;
   }
 
-  function badge(value, modifier) {
-    const element = document.createElement("span");
+  function applyFilter(key, value) {
+    state[key] = value;
+    state.visible = pageSize;
+    update();
+    syncControls();
+  }
+
+  function badge(value, modifier, filterKey = modifier, filterValue = value) {
+    const element = document.createElement("button");
+    element.type = "button";
     element.className = `badge badge--${modifier}`;
     element.textContent = value;
+    element.setAttribute("aria-label", `Filter by ${facetLabel(filterKey, filterValue)}`);
+    element.setAttribute("aria-pressed", String(state[filterKey] === filterValue));
+    element.addEventListener("click", () => applyFilter(filterKey, filterValue));
     return element;
   }
 
   function sourceBadge(publication) {
-    const element = badge(publication.source, "source");
+    const element = badge(publication.source, "source", "source", publication.source_key);
     const logo = document.createElement("span");
     logo.className = `source-logo source-logo--${publication.source_key}`;
     logo.setAttribute("aria-hidden", "true");
@@ -266,12 +315,26 @@
       summary.textContent = publication.summary;
       body.append(summary);
     }
+    if (publication.series_id && seriesById[publication.series_id]) {
+      const series = seriesById[publication.series_id];
+      const link = document.createElement("button");
+      link.type = "button";
+      link.className = "series-link";
+      link.textContent = `Series starting with: ${series.title} · ${series.count} articles`;
+      link.setAttribute("aria-label", `Filter series starting with ${series.title}`);
+      link.addEventListener("click", () => applyFilter("series", series.id));
+      body.append(link);
+    }
 
     const metadata = document.createElement("div");
     metadata.className = "publication__meta";
     metadata.append(sourceBadge(publication));
     publication.databases.slice(0, 3).forEach((value) => metadata.append(databaseBadge(value)));
-    publication.versions.slice(0, 2).forEach((value) => metadata.append(badge(value, "version")));
+    publication.versions.slice(0, 2).forEach((value) => {
+      const version = badge(value, "version");
+      version.title = "Explicit version mention in the article, not verified compatibility or a tested environment.";
+      metadata.append(version);
+    });
     publication.categories.slice(0, 2).forEach((value) => metadata.append(badge(value, "category")));
     if (publication.snapshot_url) {
       const snapshot = document.createElement("a");
@@ -293,9 +356,9 @@
     if (state.category) entries.push(["category", state.category]);
     if (state.source) entries.push(["source", sourceNames[state.source]]);
     if (state.employment) {
-      const period = catalog.employment_periods.find((candidate) => candidate.key === state.employment);
-      entries.push(["employment", `${period.company} · ${period.range}`]);
+      entries.push(["employment", facetLabel("employment", state.employment)]);
     }
+    if (state.series) entries.push(["series", `Series: ${facetLabel("series", state.series)}`]);
     if (state.yearFrom !== catalog.year_min || state.yearTo !== catalog.year_max) entries.push(["years", `${state.yearFrom}–${state.yearTo}`]);
     return entries;
   }
@@ -316,7 +379,7 @@
     if (key.startsWith("query:")) {
       state.query.splice(Number(key.slice("query:".length)), 1);
     }
-    if (["database", "version", "category", "source", "employment"].includes(key)) state[key] = "";
+    if (Object.hasOwn(facetFields, key)) state[key] = "";
     if (key === "years") {
       state.yearFrom = catalog.year_min;
       state.yearTo = catalog.year_max;
@@ -332,6 +395,7 @@
     elements.category.value = state.category;
     elements.source.value = state.source;
     elements.employment.value = state.employment;
+    elements.series.value = state.series;
     elements.sort.value = state.sort;
     elements.clearYear.hidden = state.yearFrom === catalog.year_min && state.yearTo === catalog.year_max;
   }
@@ -340,7 +404,7 @@
     const parameters = new URLSearchParams();
     const query = serializeQuery(effectiveQueryTerms());
     if (query) parameters.set("q", query);
-    ["database", "version", "category", "source", "employment"].forEach((key) => state[key] && parameters.set(key, state[key]));
+    Object.keys(facetFields).forEach((key) => state[key] && parameters.set(key, state[key]));
     if (state.yearFrom !== catalog.year_min) parameters.set("from", state.yearFrom);
     if (state.yearTo !== catalog.year_max) parameters.set("to", state.yearTo);
     if (state.sort !== "newest") parameters.set("sort", state.sort);
@@ -350,6 +414,7 @@
   function update() {
     state.visible = Math.max(pageSize, state.visible);
     const publications = filteredPublications();
+    updateFacetOptions();
     elements.resultCount.textContent = publications.length.toLocaleString();
     elements.results.replaceChildren(...publications.slice(0, state.visible).map(publicationRow));
     elements.emptyState.hidden = publications.length !== 0;
@@ -357,13 +422,18 @@
     elements.loadMore.textContent = `Show ${Math.min(pageSize, Math.max(0, publications.length - state.visible))} more`;
     renderActiveFilters();
     renderTimeline(publications);
+    const recapYear = state.yearFrom === state.yearTo
+      && catalog.publications.some((publication) => publication.year === state.yearFrom)
+      ? state.yearFrom : catalog.year_max;
+    elements.recap.href = `recap/${recapYear}/`;
+    elements.recap.textContent = `${recapYear} recap`;
     updateUrl();
   }
 
   function readUrlState() {
     const parameters = new URLSearchParams(location.search);
     state.query = parseQuery(parameters.get("q") || "");
-    ["database", "version", "category", "source", "employment"].forEach((key) => state[key] = parameters.get(key) || "");
+    Object.keys(facetFields).forEach((key) => state[key] = parameters.get(key) || "");
     state.yearFrom = Number(parameters.get("from")) || catalog.year_min;
     state.yearTo = Number(parameters.get("to")) || catalog.year_max;
     state.sort = parameters.get("sort") || "newest";
@@ -392,7 +462,7 @@
       state.visible = pageSize;
       update();
     });
-    ["database", "version", "category", "source", "employment", "sort"].forEach((key) => {
+    [...Object.keys(facetFields), "sort"].forEach((key) => {
       elements[key].addEventListener("change", () => {
         state[key] = elements[key].value;
         state.visible = pageSize;
@@ -401,7 +471,7 @@
     });
     elements.clearYear.addEventListener("click", () => clearFilter("years"));
     elements.reset.addEventListener("click", () => {
-      Object.assign(state, { query: [], database: "", version: "", category: "", source: "", employment: "", yearFrom: catalog.year_min, yearTo: catalog.year_max, sort: "newest", visible: pageSize });
+      Object.assign(state, { query: [], database: "", version: "", category: "", source: "", employment: "", series: "", yearFrom: catalog.year_min, yearTo: catalog.year_max, sort: "newest", visible: pageSize });
       searchDraft = "";
       syncControls();
       update();
@@ -410,9 +480,13 @@
       state.visible += pageSize;
       update();
     });
+    document.querySelector("#search-shortcut").addEventListener("click", (event) => {
+      event.preventDefault();
+      elements.filters.scrollIntoView({ block: "start" });
+      elements.search.focus({ preventScroll: true });
+    });
   }
 
-  populateOptions();
   renderSummary();
   readUrlState();
   syncControls();

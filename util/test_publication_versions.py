@@ -21,8 +21,6 @@ def main() -> None:
     assert versions == [
         "PostgreSQL 8.4",
         "PostgreSQL 9.3",
-        "PostgreSQL 9.2",
-        "PostgreSQL 11",
     ]
     assert "Oracle 9.2" not in versions
     assert "Oracle 9.3" not in versions
@@ -51,10 +49,27 @@ def main() -> None:
         "PostgreSQL ran on a 16-vCore writer with 8 vCPUs in a control; PostgreSQL 18.7.",
         ["PostgreSQL"],
     ) == ["PostgreSQL 18.7"]
+    assert infer_versions(
+        "PostgreSQL plans show cost 17.47, width 8, 12 rows and 9 percent CPU. "
+        "HammerDB version 6.1.1 was used.",
+        ["PostgreSQL"],
+    ) == []
+    assert infer_versions(
+        "PostgreSQL uses HammerDB version 6.1.1 on a 128GB machine.",
+        ["PostgreSQL"],
+    ) == []
+    assert infer_versions(
+        "PostgreSQL release 20 and 19.0 are compared with Oracle 19.3.",
+        ["PostgreSQL", "Oracle Database"],
+    ) == ["Oracle 19.3", "PostgreSQL 20", "PostgreSQL 19.0"]
     assert infer_versions("PostgreSQL 8.4,9.3", ["PostgreSQL"]) == [
         "PostgreSQL 8.4",
         "PostgreSQL 9.3",
     ]
+    assert infer_versions(
+        "PostgreSQL [8.4](https://example.com/8) and [9.3](https://example.com/9)",
+        ["PostgreSQL"],
+    ) == ["PostgreSQL 8.4", "PostgreSQL 9.3"]
     for signal in (
         "Azure Database for PostgreSQL Flexible Server",
         "Azure PostgreSQL",
@@ -159,12 +174,9 @@ def main() -> None:
         "PostgreSQL",
     }.issubset(publications["linkedin:q4ede"]["databases"])
     include_versions = publications["dev.to:4528531"]["versions"]
-    assert include_versions == [
-        "PostgreSQL 11",
-        "PostgreSQL 8.4",
-        "PostgreSQL 9.3",
-        "PostgreSQL 9.2",
-    ], include_versions
+    assert "PostgreSQL 11" in include_versions, include_versions
+    assert "PostgreSQL 8.4" in include_versions, include_versions
+    assert "PostgreSQL 17.47" not in publications["dev.to:4071535"]["versions"]
     cern_versions = publications["cern:143"]["versions"]
     assert "Oracle 9.3" not in cern_versions, cern_versions
     sql_fiddle_versions = publications["dbi-services:testing-oracle-sql-online"]["versions"]

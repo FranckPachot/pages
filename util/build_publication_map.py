@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from build_impact_page import write_impact_page
+from build_year_recaps import write_year_recaps
 from google_analytics import install_google_tags
 from render_cern_articles import reader_path, render_cern_articles, without_cern_notice
 
@@ -257,6 +258,9 @@ def employment_period(date: str) -> dict[str, str]:
 
 
 def infer_versions(signal: str, databases: list[str]) -> list[str]:
+    """Extract explicit version mentions, not compatibility or test guarantees."""
+    signal = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", signal)
+    signal = signal.replace("`", "")
     versions: list[str] = []
     oracle_aliases = {
         "8i": "8i",
@@ -284,7 +288,13 @@ def infer_versions(signal: str, databases: list[str]) -> list[str]:
 
     if "PostgreSQL" in databases:
         database_boundary = re.compile(
-            r"\b(?:Oracle(?: Database)?|PostgreSQL|Postgres|PG|YugabyteDB|YB|MongoDB|MySQL|SQL Server|SQLite|Db2)\b",
+            r"\b(?:Oracle(?: Database)?|PostgreSQL|Postgres|PG|YugabyteDB|YB|MongoDB|MySQL|SQL Server|SQLite|Db2|HorizonDB|DuckDB)\b",
+            re.I,
+        )
+        number = r"\d{1,2}(?:\.\d+){0,3}"
+        explicit = re.compile(
+            rf"^\s+(?:(?:version|release)\s+|v(?=\d))?({number})\b"
+            rf"((?:\s*(?:,\s*|(?:and|or)\s+){number}\b)*)",
             re.I,
         )
         for mention in re.finditer(r"\b(?:PostgreSQL|Postgres|PG)\b", signal, re.I):
@@ -292,26 +302,32 @@ def infer_versions(signal: str, databases: list[str]) -> list[str]:
             next_database = database_boundary.search(nearby)
             if next_database:
                 nearby = nearby[: next_database.start()]
-            for match in re.finditer(r"\b(\d{1,2}(?:\.\d+){0,2})\b", nearby):
-                before = nearby[: match.start()]
+            matches = []
+            direct = explicit.match(nearby)
+            if direct:
+                matches.extend(re.finditer(number, nearby[: direct.end()]))
+            contextual = re.match(
+                rf"^\s+(?:(?:at least|as of|since|starting|from|in|on|the|server|is|was|"
+                rf"tested|running|with|supported|available)\s+){{0,8}}"
+                rf"(?:version|release)\s+({number})\b",
+                nearby,
+                re.I,
+            )
+            if contextual:
+                matches.append(contextual)
+            for match in matches:
+                value = match.group(1) if match.lastindex else match.group(0)
                 after = nearby[match.end() :]
-                if re.search(r"\d\.$", before) or re.match(r"(?:,\d{3}\b|\.\d)", after):
+                if re.match(r"(?:,\d{3}\b|\.\d)", after):
                     continue
                 if re.match(
-                    r"\s*-?\s*(?:(?:[KMGT]i?B|vCores?|vCPUs?|bytes?|pages?|rows?|ms|milliseconds?|seconds?|minutes?|hours?)\b|%)",
+                    r"\s*-?\s*(?:(?:[KMGT]i?B|vCores?|vCPUs?|bytes?|pages?|rows?|ms|milliseconds?|seconds?|minutes?|hours?|days?)\b|%)",
                     after,
                     re.I,
                 ):
                     continue
-                if re.search(
-                    r"\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+$",
-                    before,
-                    re.I,
-                ):
-                    continue
-                value = match.group(1)
                 major = int(value.split(".", 1)[0])
-                if 6 <= major <= 19:
+                if 6 <= major <= 30:
                     versions.append(f"PostgreSQL {value}")
 
     version_patterns = {
@@ -324,6 +340,31 @@ def infer_versions(signal: str, databases: list[str]) -> list[str]:
         if database in databases:
             versions.extend(f"{database} {match}" for match in re.findall(pattern, signal, re.I))
     return unique_strings(versions)
+
+def publication_series(root: Path, articles: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    memberships: dict[str, str] = {}
+    for article in articles:
+        if article["source"] != "dev.to":
+            continue
+        snapshot = json.loads((root / article["archive_path"]).read_text(encoding="utf-8"))
+        collection_id = snapshot.get("collection_id")
+        if collection_id is None:
+            continue
+        if type(collection_id) is not int or collection_id <= 0:
+            raise ValueError(f"Invalid DEV collection ID in {article['archive_path']}")
+        series_id = f"dev.to:{collection_id}"
+        groups.setdefault(series_id, []).append(article)
+        memberships[f"dev.to:{article['source_id']}"] = series_id
+    series = []
+    for series_id, members in groups.items():
+        ordered = sorted(members, key=lambda article: (article["published_at"], str(article["source_id"])))
+        series.append({
+            "id": series_id,
+            "title": normalize_text(ordered[0]["title"]),
+            "count": len(members),
+        })
+    return sorted(series, key=lambda item: item["title"].casefold()), memberships
 
 
 def publication_urls(root: Path, article: dict[str, Any]) -> tuple[str, str]:
@@ -351,6 +392,7 @@ def publication_urls(root: Path, article: dict[str, Any]) -> tuple[str, str]:
 def build_catalog(root: Path) -> dict[str, Any]:
     manifest = json.loads((root / "archive-manifest.json").read_text(encoding="utf-8"))
     ai_descriptions = load_ai_descriptions(root)
+    series, series_memberships = publication_series(root, manifest["articles"])
     publications = []
     linkedin_canonicals = {
         article["canonical_url"].rstrip("/")
@@ -378,7 +420,7 @@ def build_catalog(root: Path) -> dict[str, Any]:
             and re.search(DATABASE_RULES[azure_postgresql], body, re.IGNORECASE)
         ):
             databases = infer_databases(f"{azure_postgresql} {signal}")
-        versions = infer_versions(signal, databases)
+        versions = infer_versions(" ".join([title, " ".join(tags), description, body]), databases)
         categories = infer_categories(signal)
         article_id = f"{article['source']}:{article['source_id']}"
         summary = ai_descriptions.get(article_id) or description or body[:320]
@@ -407,10 +449,13 @@ def build_catalog(root: Path) -> dict[str, Any]:
                 "categories": categories,
                 "databases": databases or ["Database agnostic"],
                 "versions": versions,
+                "series_id": series_memberships.get(article_id, ""),
                 "search_text": search_text,
             }
         )
 
+    series_counts = Counter(item["series_id"] for item in publications if item["series_id"])
+    series = [{**item, "count": series_counts[item["id"]]} for item in series if series_counts[item["id"]]]
     database_counts = Counter(value for item in publications for value in item["databases"])
     category_counts = Counter(value for item in publications for value in item["categories"])
     version_counts = Counter(value for item in publications for value in item["versions"])
@@ -422,6 +467,7 @@ def build_catalog(root: Path) -> dict[str, Any]:
         "year_min": min(item["year"] for item in publications),
         "year_max": max(item["year"] for item in publications),
         "source_counts": dict(Counter(item["source_key"] for item in publications)),
+        "series": series,
         "employment_periods": [
             {**period, "count": employment_counts[period["key"]]}
             for period in EMPLOYMENT_PERIODS
@@ -537,6 +583,13 @@ def write_root_index(path: Path, catalog: dict[str, Any], catalog_version: str) 
     )
     if count != 1:
         raise ValueError(f"Expected one minibook volume count, found {count}")
+    document, count = re.subn(
+        r'(<a id="year-recap" href=")recap/\d{4}/(">)\d{4} recap',
+        rf'\g<1>recap/{catalog["year_max"]}/\g<2>{catalog["year_max"]} recap',
+        document,
+    )
+    if count != 1:
+        raise ValueError(f"Expected one yearly recap link, found {count}")
     path.write_text(document, encoding="utf-8")
 
 
@@ -695,6 +748,12 @@ def write_sitemap(path: Path, catalog: dict[str, Any], root: Path) -> None:
         "impact.html",
         "minibook/",
         *minibook_pages,
+        "recap/",
+        *[
+            f"recap/{year}/"
+            for year in sorted({publication["year"] for publication in catalog["publications"]})
+            if (root / "recap" / str(year) / "index.html").is_file()
+        ],
     ]
     entries = [f"  <url><loc>{SITE_URL}{page}</loc></url>" for page in static_pages]
     for publication in local_pages:
@@ -780,6 +839,7 @@ def main() -> None:
     write_root_index(root / "index.html", catalog, catalog_version)
     impact_count = write_impact_page(root)
     write_social_preview(root, catalog)
+    write_year_recaps(root, catalog)
     write_sitemap(root / "sitemap.xml", catalog, root)
     write_sitemap(root / "home" / "sitemap.xml", catalog, root)
     write_rss(root / "rss.xml", catalog)
